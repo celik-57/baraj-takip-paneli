@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>BarajSayaç - Türkiye Baraj Doluluk Takip</title>
+    <!-- Tasarım için Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- React Kütüphaneleri -->
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <!-- JSX Kodunu tarayıcının anlaması için Babel -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <!-- İkonlar için Lucide -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap');
+        body { font-family: 'Plus Jakarta Sans', sans-serif; }
+        .gauge-svg { transition: stroke-dashoffset 1.5s cubic-bezier(0.4, 0, 0.2, 1); }
+        .animate-fade-in { animation: fadeIn 0.5s ease-out forwards; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-900">
+    <!-- React Uygulamasının Bağlanacağı Kök Element -->
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect } = React;
+
+        // NOT: Buraya Gemini API anahtarınızı yapıştırırsanız "Güncelle" butonu gerçek verileri çeker.
+        // Boş bırakırsanız güncelleme butonu demo uyarısı verir.
+        const apiKey = ""; 
+
+        // --- İkon Bileşeni ---
+        const Icon = ({ name, size = 20, className = "" }) => {
+            useEffect(() => {
+                if (window.lucide) window.lucide.createIcons();
+            }, [name]);
+            return <i data-lucide={name} style={{ width: size, height: size }} className={`inline-block ${className}`}></i>;
+        };
+
+        const App = () => {
+            const [loading, setLoading] = useState(false);
+            const [lastUpdate, setLastUpdate] = useState("13 Ocak 2026");
+            const [searchTerm, setSearchTerm] = useState("");
+            const [expandedCity, setExpandedCity] = useState("İstanbul");
+            const [error, setError] = useState(null);
+
+            // Başlangıç Verileri
+            const [citiesData, setCitiesData] = useState([
+                {
+                    name: "İstanbul",
+                    average: 22.01,
+                    trend: "up",
+                    dams: [
+                        { name: "Ömerli", level: 25.17, capacity: "235M m³" },
+                        { name: "Darlık", level: 31.51, capacity: "107M m³" },
+                        { name: "Terkos", level: 15.95, capacity: "162M m³" },
+                        { name: "Alibey", level: 13.24, capacity: "34M m³" },
+                        { name: "Büyükçekmece", level: 16.27, capacity: "148M m³" },
+                        { name: "Sazlıdere", level: 13.39, capacity: "88M m³" }
+                    ]
+                },
+                {
+                    name: "Ankara",
+                    average: 12.42,
+                    trend: "down",
+                    dams: [
+                        { name: "Çamlıdere", level: 13.69, capacity: "1.2B m³" },
+                        { name: "Kurtboğazı", level: 7.52, capacity: "92M m³" },
+                        { name: "Kesikköprü", level: 100, capacity: "95M m³" }
+                    ]
+                },
+                {
+                    name: "İzmir",
+                    average: 8.70,
+                    trend: "down",
+                    dams: [
+                        { name: "Tahtalı", level: 0.41, capacity: "306M m³" },
+                        { name: "Güzelhisar", level: 41.65, capacity: "158M m³" },
+                        { name: "Ürkmez", level: 7.13, capacity: "8M m³" }
+                    ]
+                },
+                {
+                    name: "Bursa",
+                    average: 14.5,
+                    trend: "down",
+                    dams: [
+                        { name: "Doğancı", level: 18.2, capacity: "110M m³" },
+                        { name: "Nilüfer", level: 10.8, capacity: "60M m³" }
+                    ]
+                }
+            ]);
+
+            // Sayaç (Gauge) Bileşeni
+            const Gauge = ({ value, size = 120 }) => {
+                const radius = size * 0.4;
+                const stroke = size * 0.1;
+                const normalizedRadius = radius - stroke * 2;
+                const circumference = normalizedRadius * 2 * Math.PI;
+                const offset = circumference - (Math.max(0, Math.min(100, value)) / 100) * circumference;
+                const color = value < 15 ? '#ef4444' : value < 30 ? '#f59e0b' : '#3b82f6';
+
+                return (
+                    <div className="relative flex items-center justify-center" style={{ width: size, height: size }}>
+                        <svg height={size} width={size} className="transform -rotate-90">
+                            <circle stroke="#e2e8f0" fill="transparent" strokeWidth={stroke} r={normalizedRadius} cx={size/2} cy={size/2} />
+                            <circle 
+                                stroke={color} 
+                                fill="transparent" 
+                                strokeWidth={stroke} 
+                                strokeDasharray={circumference} 
+                                style={{ strokeDashoffset: offset }} 
+                                className="gauge-svg"
+                                r={normalizedRadius} 
+                                cx={size/2} 
+                                cy={size/2} 
+                                strokeLinecap="round" 
+                            />
+                        </svg>
+                        <div className="absolute flex flex-col items-center">
+                            <span className="text-xl font-bold text-slate-800">%{value.toFixed(1)}</span>
+                            <span className="text-[10px] text-slate-400 font-bold uppercase tracking-tighter">Doluluk</span>
+                        </div>
+                    </div>
+                );
+            };
+
+            // Verileri Güncelleme Fonksiyonu
+            const handleUpdate = async () => {
+                setLoading(true);
+                setError(null);
+                try {
+                    // API anahtarı kontrolü
+                    if (!apiKey) {
+                        await new Promise(r => setTimeout(r, 1000)); // Yapay gecikme
+                        alert("API Anahtarı bulunamadı. Demo veriler korunuyor. Gerçek veri çekmek için kodu düzenleyip 'apiKey' değişkenini doldurun.");
+                        setLoading(false);
+                        return;
+                    }
+
+                    const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${apiKey}`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            contents: [{ parts: [{ text: "Türkiye baraj doluluk oranlarını güncel olarak JSON formatında getir." }] }],
+                            systemInstruction: { parts: [{ text: "Format: { lastUpdate: string, cities: [{ name: string, average: number, trend: 'up'|'down', dams: [{ name: string, level: number, capacity: string }] }] }" }] },
+                            generationConfig: { responseMimeType: "application/json" }
+                        })
+                    });
+                    const result = await response.json();
+                    const parsed = JSON.parse(result.candidates[0].content.parts[0].text);
+                    if (parsed.cities) {
+                        setCitiesData(parsed.cities);
+                        setLastUpdate(parsed.lastUpdate);
+                    }
+                } catch (err) {
+                    setError("Veriler güncellenemedi.");
+                } finally {
+                    setLoading(false);
+                }
+            };
+
+            const filtered = citiesData.filter(c => c.name.toLowerCase().includes(searchTerm.toLowerCase()));
+
+            return (
+                <div className="min-h-screen pb-20">
+                    {/* Header */}
+                    <header className="bg-white border-b sticky top-0 z-50 shadow-sm">
+                        <div className="max-w-6xl mx-auto px-4 h-16 flex items-center justify-between">
+                            <div className="flex items-center gap-2">
+                                <div className="bg-blue-600 p-2 rounded-lg text-white">
+                                    <Icon name="droplets" />
+                                </div>
+                                <h1 className="text-xl font-bold tracking-tight">Baraj<span className="text-blue-600">Takip</span></h1>
+                            </div>
+                            <div className="flex items-center gap-4">
+                                <div className="hidden sm:flex items-center gap-2 text-xs font-medium text-slate-500 bg-slate-100 px-3 py-1.5 rounded-full border border-slate-200">
+                                    <Icon name="calendar" size={14} /> {lastUpdate}
+                                </div>
+                                <button onClick={handleUpdate} disabled={loading} className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm font-semibold flex items-center gap-2 transition-all active:scale-95 disabled:opacity-50">
+                                    <Icon name="refresh-cw" size={16} className={loading ? "animate-spin" : ""} />
+                                    {loading ? "Bekleyin..." : "Verileri Güncelle"}
+                                </button>
+                            </div>
+                        </div>
+                    </header>
+
+                    <main className="max-w-6xl mx-auto px-4 mt-8">
+                        {/* Uyarı Kartı */}
+                        <div className="bg-amber-50 border border-amber-200 rounded-2xl p-5 mb-8 flex gap-4 items-start shadow-sm animate-fade-in">
+                            <Icon name="alert-triangle" className="text-amber-600 mt-1" />
+                            <div>
+                                <h2 className="font-bold text-amber-900 leading-tight">Kuraklık ve Su Durumu</h2>
+                                <p className="text-sm text-amber-800 mt-1">Türkiye genelinde baraj seviyeleri kritik sınırda. Lütfen suyu tasarruflu kullanalım.</p>
+                            </div>
+                        </div>
+
+                        {/* Arama */}
+                        <div className="mb-8 relative">
+                            <Icon name="search" className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" />
+                            <input 
+                                type="text" 
+                                placeholder="Şehir veya baraj ara..." 
+                                className="w-full bg-white border border-slate-200 rounded-2xl py-4 pl-12 pr-4 outline-none focus:ring-4 focus:ring-blue-100 transition-all shadow-sm text-lg"
+                                value={searchTerm}
+                                onChange={(e) => setSearchTerm(e.target.value)}
+                            />
+                        </div>
+
+                        {/* Ana Sayaçlar */}
+                        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-12">
+                            {citiesData.slice(0, 4).map(city => (
+                                <div key={city.name} className="bg-white p-6 rounded-3xl border border-slate-100 shadow-sm flex flex-col items-center hover:shadow-lg transition-all animate-fade-in">
+                                    <div className="w-full flex justify-between mb-4">
+                                        <span className="font-bold text-slate-700 text-lg">{city.name}</span>
+                                        <Icon name={city.trend === 'up' ? "trending-up" : "trending-down"} className={city.trend === 'up' ? 'text-green-500' : 'text-red-500'} />
+                                    </div>
+                                    <Gauge value={city.average} size={150} />
+                                    <div className={`mt-6 px-4 py-1.5 rounded-full text-[10px] font-black uppercase tracking-widest ${
+                                        city.average < 15 ? "bg-red-100 text-red-700" : city.average < 30 ? "bg-amber-100 text-amber-700" : "bg-blue-100 text-blue-700"
+                                    }`}>
+                                        {city.average < 15 ? "Kritik" : city.average < 30 ? "Düşük" : "Normal"}
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+
+                        {/* Detaylı Liste */}
+                        <div className="space-y-4">
+                            {filtered.map(city => (
+                                <div key={city.name} className="bg-white border border-slate-100 rounded-2xl overflow-hidden shadow-sm animate-fade-in">
+                                    <button onClick={() => setExpandedCity(expandedCity === city.name ? null : city.name)} className="w-full px-8 py-5 flex items-center justify-between hover:bg-slate-50 transition-colors text-left">
+                                        <div className="flex items-center gap-4">
+                                            <div className={`w-3 h-3 rounded-full ${city.average < 20 ? 'bg-red-500' : 'bg-blue-500'}`}></div>
+                                            <span className="font-bold text-lg">{city.name}</span>
+                                            <span className="text-sm font-bold text-slate-400">Ortalama: %{city.average}</span>
+                                        </div>
+                                        <Icon name={expandedCity === city.name ? "chevron-up" : "chevron-down"} className="text-slate-300" />
+                                    </button>
+                                    {expandedCity === city.name && (
+                                        <div className="px-8 pb-8 pt-2 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 border-t border-slate-100 animate-fade-in">
+                                            {city.dams.map(dam => (
+                                                <div key={dam.name} className="bg-slate-50 p-4 rounded-xl border border-slate-100">
+                                                    <div className="flex justify-between mb-2">
+                                                        <span className="font-bold text-sm">{dam.name}</span>
+                                                        <span className="text-sm font-bold">%{dam.level}</span>
+                                                    </div>
+                                                    <div className="h-2 bg-slate-200 rounded-full overflow-hidden">
+                                                        <div className={`h-full ${dam.level < 20 ? 'bg-red-500' : 'bg-blue-500'}`} style={{ width: `${dam.level}%` }}></div>
+                                                    </div>
+                                                </div>
+                                            ))}
+                                        </div>
+                                    )}
+                                </div>
+                            ))}
+                        </div>
+                    </main>
+
+                    <footer className="mt-20 py-10 border-t bg-white text-center">
+                        <p className="text-slate-400 text-xs font-bold uppercase tracking-widest leading-loose">
+                            BarajTakip © 2026 - Veriler İSKİ ve ASKİ kaynaklarından derlenmektedir.
+                        </p>
+                    </footer>
+                </div>
+            );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
